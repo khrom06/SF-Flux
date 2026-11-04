@@ -9,6 +9,7 @@ http:
   server_port: 8123
 api:
 config:
+frontend:
 automation: !include automations.yaml
 input_boolean:
   e2e_load_a:

@@ -5,6 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkhrom06%2FSF-Flux%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsf_flux%2Fsolar_surplus_router.yaml)
 
+<p align="center"><img src="assets/blueprint.png" alt="The SF Flux blueprint in the Home Assistant automation editor" width="520"></p>
+
 Part of the SF family with [SF Cards](https://github.com/khrom06/SF-Cards), [SF Heartbeat](https://github.com/khrom06/SF-Heartbeat), [SF Trace](https://github.com/khrom06/SF-Trace), [SF Horizon](https://github.com/khrom06/SF-Horizon) and [SF Controls](https://github.com/khrom06/SF-Controls).
 
 > **Why this exists.** "Solar routers" are popular because free power is only free if you use it at the right moment. Most solutions are hardware or need a custom integration. This is one blueprint, built only from plain Home Assistant: no custom component, no helper to create, nothing to install but the file.
