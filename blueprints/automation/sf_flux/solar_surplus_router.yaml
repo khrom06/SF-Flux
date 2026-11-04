@@ -1,0 +1,249 @@
+blueprint:
+  name: "SF Flux: solar surplus router"
+  description: >-
+    Switches up to three loads (water heater, EV charger relay, pool pump, heat pump...) on and off so that they run on your solar surplus.
+    Loads are started in priority order (1 first) when the surplus covers the load's power plus a margin, and stopped in reverse order
+    (3 first) when the house starts importing from the grid.
+
+    Safety by design: one action at a time (runs are queued, at most one waiting, and each decision is recomputed from the live states when its turn comes), every decision is confirmed twice over a confirmation delay, each load has a minimum
+    on time and a minimum off time, a settle delay follows every action, and if the surplus sensor stops reporting the managed loads are switched
+    off (can be disabled). An optional kill switch pauses the whole thing. The blueprint only ever calls turn_on / turn_off on the entities you choose.
+
+    The surplus sensor must report **watts of power that is currently produced and not consumed** (positive = free power). If your sensor is
+    the grid power meter instead (positive = importing, negative = exporting), set the sign option accordingly.
+    Part of SF Flux, https://github.com/khrom06/SF-Flux
+  domain: automation
+  author: khrom06
+  source_url: https://github.com/khrom06/SF-Flux/blob/main/blueprints/automation/sf_flux/solar_surplus_router.yaml
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    surplus_sensor:
+      name: Surplus power sensor (W)
+      description: Power sensor in watts. Positive = free solar power (or see the sign option).
+      selector:
+        entity:
+          domain: sensor
+          device_class: power
+    surplus_mode:
+      name: Sign of the sensor
+      default: export_positive
+      selector:
+        select:
+          options:
+            - label: "Positive = free power (production minus consumption)"
+              value: export_positive
+            - label: "Positive = importing from the grid, negative = exporting"
+              value: grid_positive
+    load1:
+      name: Load 1 (highest priority, started first, stopped last)
+      default: ""
+      selector:
+        entity:
+          domain: [switch, input_boolean, light, fan]
+    load1_power:
+      name: Load 1 power (W)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 20000
+          step: 10
+          unit_of_measurement: W
+          mode: box
+    load2:
+      name: Load 2
+      default: ""
+      selector:
+        entity:
+          domain: [switch, input_boolean, light, fan]
+    load2_power:
+      name: Load 2 power (W)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 20000
+          step: 10
+          unit_of_measurement: W
+          mode: box
+    load3:
+      name: Load 3 (lowest priority, stopped first)
+      default: ""
+      selector:
+        entity:
+          domain: [switch, input_boolean, light, fan]
+    load3_power:
+      name: Load 3 power (W)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 20000
+          step: 10
+          unit_of_measurement: W
+          mode: box
+    start_margin:
+      name: Start margin (W)
+      description: A load starts when the surplus is at least its power plus this margin.
+      default: 150
+      selector:
+        number:
+          min: 0
+          max: 2000
+          step: 10
+          unit_of_measurement: W
+          mode: box
+    stop_import:
+      name: Stop when importing more than (W)
+      description: The lowest-priority running load stops when the house imports more than this from the grid. The gap between start and stop is the hysteresis.
+      default: 200
+      selector:
+        number:
+          min: 0
+          max: 5000
+          step: 10
+          unit_of_measurement: W
+          mode: box
+    confirm_seconds:
+      name: Confirmation delay (s)
+      description: A decision must still hold after this delay before it is applied. Ignores clouds and appliance spikes.
+      default: 90
+      selector:
+        number:
+          min: 5
+          max: 900
+          unit_of_measurement: s
+          mode: box
+    settle_seconds:
+      name: Settle delay after an action (s)
+      description: Wait after each switch so the surplus reading can catch up before the next decision.
+      default: 60
+      selector:
+        number:
+          min: 5
+          max: 900
+          unit_of_measurement: s
+          mode: box
+    min_on_minutes:
+      name: Minimum on time (min)
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+          mode: box
+    min_off_minutes:
+      name: Minimum off time (min)
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+          mode: box
+    max_age_minutes:
+      name: Sensor considered dead after (min without a report)
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: min
+          mode: box
+    fail_safe_off:
+      name: Switch the loads off when the sensor is dead
+      default: true
+      selector:
+        boolean: {}
+    kill_switch:
+      name: Optional kill switch (input_boolean or switch)
+      description: When set and OFF, the blueprint does nothing at all.
+      default: ""
+      selector:
+        entity:
+          domain: [input_boolean, switch]
+    active_from:
+      name: Active from
+      default: "00:00:00"
+      selector:
+        time: {}
+    active_until:
+      name: Active until
+      default: "23:59:59"
+      selector:
+        time: {}
+
+mode: queued
+max: 2
+max_exceeded: silent
+
+variables:
+  surplus_sensor: !input surplus_sensor
+  surplus_mode: !input surplus_mode
+  invert: "{{ surplus_mode == 'grid_positive' }}"
+  load1: !input load1
+  load1_power: !input load1_power
+  load2: !input load2
+  load2_power: !input load2_power
+  load3: !input load3
+  load3_power: !input load3_power
+  start_margin: !input start_margin
+  stop_import: !input stop_import
+  min_on: !input min_on_minutes
+  min_off: !input min_off_minutes
+  max_age: !input max_age_minutes
+  fail_safe: !input fail_safe_off
+  kill_switch: !input kill_switch
+  t_from: !input active_from
+  t_to: !input active_until
+
+trigger_variables:
+  kill_switch_entity: !input kill_switch
+
+triggers:
+  - alias: The moment the optional kill switch is turned back on
+    trigger: template
+    value_template: "{{ kill_switch_entity != '' and is_state(kill_switch_entity, 'on') }}"
+  - alias: Every time the surplus changes
+    trigger: state
+    entity_id: !input surplus_sensor
+  - alias: Every minute (also catches a dead sensor and elapsed minimum times)
+    trigger: time_pattern
+    minutes: "/1"
+
+conditions:
+  - alias: Only when there is something to do (keeps the logbook and traces quiet)
+    condition: template
+    value_template: >-
+      {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim != 'none' }}
+
+actions:
+  - alias: Decision now
+    variables:
+      first: >-
+        {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim }}
+  - alias: Confirm — abort as soon as the decision changes, otherwise apply it after the delay
+    wait_template: >-
+      {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim != first }}
+    timeout:
+      seconds: !input confirm_seconds
+    continue_on_timeout: true
+  - alias: Apply only if the decision is unchanged
+    if:
+      - condition: template
+        value_template: >-
+          {{ not wait.completed }}
+      - condition: template
+        value_template: >-
+          {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim == first and first != 'none' }}
+    then:
+      - alias: Switch the load
+        action: >-
+          {{ 'homeassistant.turn_on' if first.startswith('on:') else 'homeassistant.turn_off' }}
+        target:
+          entity_id: "{{ first.split(':', 1)[1] }}"
+      - alias: Let the surplus reading catch up before the next decision
+        delay:
+          seconds: !input settle_seconds
