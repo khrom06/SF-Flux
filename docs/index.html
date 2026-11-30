@@ -1,0 +1,71 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SF Flux — live demo (simulation, fake data)</title>
+<style>
+:root{--c:#00e5ff;--g:#2bff88;--r:#ff3355;--a:#ffb300;--tx:#cfefff;--dim:#7fa3bd}
+body{margin:0;padding:24px;background:#0a1220;font-family:system-ui,sans-serif;color:var(--tx)}
+h1{font:700 14px Orbitron,sans-serif;letter-spacing:.2em;color:var(--c);margin:0 0 10px}
+p.n{max-width:760px;color:#9fb8cc;line-height:1.5;font-size:14px;margin:0 0 14px}
+#app{max-width:760px;border:1px solid #14405f;border-radius:14px;padding:14px;background:linear-gradient(160deg,#0d2440,#06101d 60%,#03080f)}
+#say{min-height:44px;font-size:15px;line-height:1.4;padding:6px 2px 10px}
+#say b{color:var(--c)} svg{width:100%;height:auto;display:block}
+.ctl{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}
+button{font:600 13px system-ui;color:var(--tx);background:#0b2a45;border:1px solid #1d5a80;border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--c)} .k{font-size:12px;color:var(--dim)}
+</style>
+<h1>SF FLUX · SIMULATION WITH FAKE DATA</h1>
+<p class="n">One invented sunny day, replayed in about 20 seconds. The rules below are the ones the blueprint applies (strict priority, start margin, stop when importing, a decision must hold through the confirmation delay, minimum on / off times, a settle delay after each action). Here they are re-implemented in JavaScript to show them; in your house Home Assistant evaluates the real blueprint. Defaults used: margin 150 W, stop at 200 W import, confirmation 90 s, settle 60 s, minimum on 10 min, minimum off 5 min.</p>
+<div id="app"><div id="say"></div><div id="chart"></div>
+<div class="ctl"><button id="pp">Pause</button><button id="rs">Restart</button><span class="k" id="clock"></span></div></div>
+<script>
+// ---- the invented day: 30-second steps from 08:00 to 18:00 -------------------------------------------------------
+const STEP = 30, N = 1200, T0 = 8 * 3600, BASE = 450;
+const LOADS = [{ name: "Water heater", w: 1500 }, { name: "EV charger relay", w: 2300 }, { name: "Pool pump", w: 600 }];
+const P = { margin: 150, stop: 200, confirm: 3, settle: 2, minOn: 20, minOff: 10 };   // in 30 s steps: 90 s, 60 s, 10 min, 5 min
+const prod = (i) => { const h = (T0 + i * STEP) / 3600; let w = h > 7.5 && h < 18.5 ? 5200 * Math.sin(((h - 7.5) / 11) * Math.PI) : 0;
+  w *= 0.985 + 0.015 * Math.sin(i * 0.12);
+  if (h > 11.6 && h < 12.2) w *= 0.25 + 0.75 * Math.abs(Math.cos(((h - 11.6) / 0.6) * Math.PI)) ** 2;      // a cloud
+  if (i >= 100 && i < 102) w += 2600;                                                                       // a spike shorter than the confirmation delay
+  return w; };
+const hhmm = (i) => { const s = T0 + i * STEP; return String(Math.floor(s / 3600)).padStart(2, "0") + ":" + String(Math.floor(s % 3600 / 60)).padStart(2, "0"); };
+const fmt = (w) => Math.round(w).toLocaleString("en").replace(/,/g, " ") + " W";
+const decide = (sur, on, age) => {                                   // same order as the blueprint: stop first (last priority first), else start (first priority first)
+  if (sur <= -P.stop) { for (let k = LOADS.length - 1; k >= 0; k--) if (on[k]) return age[k] >= P.minOn ? "off:" + k : "none"; return "none"; }
+  for (let k = 0; k < LOADS.length; k++) if (!on[k]) return age[k] >= P.minOff && sur >= LOADS[k].w + P.margin ? "on:" + k : "none";
+  return "none"; };
+const SIM = (() => { const on = LOADS.map(() => false), age = LOADS.map(() => 999), out = []; let pend = null, settle = 0, say = "Night is over: waiting for the sun.";
+  for (let i = 0; i < N; i++) {
+    const pr = prod(i), sur = pr - BASE - LOADS.reduce((a, l, k) => a + (on[k] ? l.w : 0), 0); let ev = null, prog = 0;
+    for (let k = 0; k < age.length; k++) age[k]++;
+    if (settle > 0) { settle--; pend = null; }
+    else { const d = decide(sur, on, age);
+      if (d === "none") { if (pend && pend.d !== "none") { ev = `The decision to ${pend.d.startsWith("on") ? "start" : "stop"} ${LOADS[+pend.d.split(":")[1]].name} did not hold for ${P.confirm * STEP} s: <b>nothing happens</b>.`; } pend = null; }
+      else if (!pend || pend.d !== d) { if (pend) ev = "The decision changed before the delay ended: <b>cancelled</b>."; pend = { d, since: i }; }
+      else if (i - pend.since >= P.confirm) { const [a, k] = d.split(":"); on[+k] = a === "on"; age[+k] = 0; settle = P.settle; pend = null;
+        ev = a === "on" ? `<b>${LOADS[+k].name} ON</b>: surplus ${fmt(sur)} ≥ ${fmt(LOADS[+k].w)} + ${P.margin} W margin, still true after ${P.confirm * STEP} s.`
+                        : `<b>${LOADS[+k].name} OFF</b>: the house imports ${fmt(-sur)} (more than ${P.stop} W), lowest priority stops first.`; }
+      if (pend) prog = Math.min(1, (i - pend.since) / P.confirm); }
+    if (ev) say = `${hhmm(i)} · ${ev}`;
+    out.push({ i, pr, sur, on: on.slice(), prog, ev, say, pend: pend ? pend.d : null }); }
+  return out; })();
+// ---- drawing ------------------------------------------------------------------------------------------------------
+const W = 720, H = 330, L = 118, R = 10, TOP = 10, CH = 200, LY = TOP + CH + 22, LH = 22, Y0 = -1500, Y1 = 4800;
+const X = (i) => L + (W - L - R) * i / (N - 1), Y = (w) => TOP + CH * (1 - (Math.max(Y0, Math.min(Y1, w)) - Y0) / (Y1 - Y0));
+function draw(n) {
+  const s = SIM[n]; let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Surplus power over a day and the state of three loads">`;
+  for (const w of [-1000, 0, 1000, 2000, 3000, 4000]) svg += `<line x1="${L}" x2="${W - R}" y1="${Y(w)}" y2="${Y(w)}" stroke="${w ? "#14405f" : "#2a6f98"}" stroke-width="${w ? 1 : 1.4}"/><text x="${L - 6}" y="${Y(w) + 4}" fill="#7fa3bd" font-size="11" text-anchor="end">${w}</text>`;
+  for (let h = 8; h <= 18; h += 2) svg += `<text x="${X((h - 8) * 120)}" y="${LY - 6 + 3 * LH + 8}" fill="#7fa3bd" font-size="11" text-anchor="middle">${h}h</text>`;
+  svg += `<line x1="${L}" x2="${W - R}" y1="${Y(-P.stop)}" y2="${Y(-P.stop)}" stroke="#ff3355" stroke-dasharray="5 4" opacity=".8"/><text x="${W - R}" y="${Y(-P.stop) + 13}" fill="#ff3355" font-size="11" text-anchor="end">stop: importing ${P.stop} W</text>`;
+  const nx = LOADS.findIndex((l, k) => !s.on[k]); if (nx >= 0) { const t = LOADS[nx].w + P.margin; svg += `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="#2bff88" stroke-dasharray="5 4" opacity=".8"/><text x="${W - R}" y="${Y(t) - 5}" fill="#2bff88" font-size="11" text-anchor="end">next start: ${LOADS[nx].name} + margin</text>`; }
+  let d = ""; for (let i = 0; i <= n; i += 2) d += (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(SIM[i].sur).toFixed(1);
+  svg += `<path d="${d}" fill="none" stroke="#00e5ff" stroke-width="2"/><circle cx="${X(n)}" cy="${Y(s.sur)}" r="4" fill="#00e5ff"/><text x="${L + 4}" y="${TOP + 12}" fill="#00e5ff" font-size="12">Surplus now: ${fmt(s.sur)}</text>`;
+  LOADS.forEach((l, k) => { const y = LY + k * LH; svg += `<text x="${L - 6}" y="${y + 13}" fill="#cfefff" font-size="11" text-anchor="end">${l.name}</text><rect x="${L}" y="${y}" width="${W - L - R}" height="16" rx="3" fill="#0b2a45"/>`;
+    let a = null; for (let i = 0; i <= n; i++) { if (SIM[i].on[k] && a === null) a = i; if ((!SIM[i].on[k] || i === n) && a !== null) { svg += `<rect x="${X(a)}" y="${y}" width="${Math.max(2, X(i) - X(a))}" height="16" rx="3" fill="#2bff88" opacity=".85"/>`; a = null; } }
+    if (s.pend && +s.pend.split(":")[1] === k) svg += `<rect x="${X(n) - 2}" y="${y - 2}" width="${6 + 26 * s.prog}" height="20" rx="3" fill="none" stroke="${s.pend.startsWith("on") ? "#2bff88" : "#ff3355"}" stroke-dasharray="3 2"/>`; });
+  document.getElementById("chart").innerHTML = svg + "</svg>"; document.getElementById("say").innerHTML = s.say; document.getElementById("clock").textContent = hhmm(n) + " (invented day, 1 s here ≈ 1 min)"; }
+// ---- playback -----------------------------------------------------------------------------------------------------
+let cur = 0, timer = null; window.__goto = (n) => { cur = Math.max(0, Math.min(N - 1, n)); draw(cur); };
+window.__events = SIM.filter((x) => x.ev).map((x) => x.i);
+const stop = () => { clearInterval(timer); timer = null; document.getElementById("pp").textContent = "Play"; }, play = () => { if (cur >= N - 1) cur = 0; document.getElementById("pp").textContent = "Pause"; timer = setInterval(() => { __goto(cur + 3); if (cur >= N - 1) stop(); }, 75); };
+document.getElementById("pp").onclick = () => (timer ? stop() : play()); document.getElementById("rs").onclick = () => { stop(); cur = 0; play(); };
+__goto(0); if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !location.hash.includes("still")) play(); else __goto(N - 1);
+</script></html>

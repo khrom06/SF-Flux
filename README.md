@@ -2,10 +2,14 @@
 
 **Run your big loads on your own sunshine.** A Home Assistant blueprint that switches up to three loads (water heater, EV charger relay, pool pump, heat pump…) on and off so that they follow your **solar surplus** — in priority order, with hysteresis, anti-cycling and a fail-safe.
 
+[![Live demo](https://img.shields.io/badge/live-demo-00e5ff)](https://khrom06.github.io/SF-Flux/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkhrom06%2FSF-Flux%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsf_flux%2Fsolar_surplus_router.yaml)
 
 <p align="center"><img src="assets/blueprint.png" alt="The SF Flux blueprint in the Home Assistant automation editor" width="520"></p>
+
+<p align="center"><img src="assets/flux.gif" alt="One invented sunny day: three loads start in priority order as the solar surplus grows, a cloud makes the lowest priority ones stop, and they start again when the sun returns" width="720"></p>
+<p align="center"><sub>Animated simulation of the blueprint's documented rules on invented numbers (not a real house). <a href="https://khrom06.github.io/SF-Flux/">Play it in your browser</a>.</sub></p>
 
 Part of the SF family with [SF Cards](https://github.com/khrom06/SF-Cards), [SF Heartbeat](https://github.com/khrom06/SF-Heartbeat), [SF Trace](https://github.com/khrom06/SF-Trace), [SF Horizon](https://github.com/khrom06/SF-Horizon) and [SF Controls](https://github.com/khrom06/SF-Controls).
 
