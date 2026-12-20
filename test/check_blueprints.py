@@ -24,8 +24,10 @@ EXPECTED_DEFAULTS = {
         "start_margin": 150, "stop_import": 200, "confirm_seconds": 90, "settle_seconds": 60, "min_on_minutes": 10, "min_off_minutes": 5,
         "max_age_minutes": 10, "fail_safe_off": True, "kill_switch": "", "active_from": "00:00:00", "active_until": "23:59:59"},
 }
-# Sections that must stay collapsed so the editor opens on the few essential inputs.
-EXPECTED_COLLAPSED = {"solar_surplus_router.yaml": {"load_1", "load_2", "load_3"}}
+# Sections that must stay collapsed so the editor opens on the few essential inputs, and the ones that must stay OPEN: load 1 holds the only
+# mandatory setting (a collapsed load 1 would give an automation without any load, which never acts and raises no error).
+EXPECTED_COLLAPSED = {"solar_surplus_router.yaml": {"load_2", "load_3", "timing", "safety"}}
+EXPECTED_OPEN = {"solar_surplus_router.yaml": {"load_1"}}
 
 
 def flatten(raw, problems, rel):
@@ -107,6 +109,9 @@ for f in files:
         for name in sorted(EXPECTED_COLLAPSED.get(base, set())):
             if not (sections.get(name) or {}).get("collapsed") is True:
                 problems.append(f"{rel}: section '{name}' must exist with collapsed: true")
+        for name in sorted(EXPECTED_OPEN.get(base, set())):
+            if name not in sections or sections[name].get("collapsed") is True:
+                problems.append(f"{rel}: section '{name}' must exist and stay open (collapsed: false)")
     for name, spec in declared.items():
         if not isinstance(spec, dict) or not spec.get("name"):
             problems.append(f"{rel}: input '{name}' has no name")

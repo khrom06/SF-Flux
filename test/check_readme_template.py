@@ -4,7 +4,7 @@ drop-down needs (power device class, unit W), and their `state` / `availability`
 decimals and missing data.
 
 The templates are rendered with plain Jinja2 plus small stand-ins for `states()` / `has_value()` and Home Assistant's `float` / `round`
-filters (`float` without a default raises on invalid input, `round(0)` returns an int: checked against Home Assistant's source). It is a
+filters (`float` without a default raises on invalid input, `round` is emulated as returning a float (the README adds `| int`)). It is a
 check of the arithmetic and of the guards, not of Home Assistant itself. Needs PyYAML and Jinja2.
 """
 import os
@@ -33,8 +33,8 @@ def ha_float(value, default=_NO_DEFAULT):
 
 
 def ha_round(value, precision=0, method="common", default=_NO_DEFAULT):
-    value = round(float(value), precision)
-    return int(value) if precision == 0 else value
+    # Deliberately conservative: a float even at precision 0 (what plain Jinja does), so the README must not depend on it returning an int.
+    return round(float(value), precision)
 
 
 def render(tpl, states):

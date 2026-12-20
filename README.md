@@ -2,14 +2,13 @@
 
 **Run your big loads on your own sunshine.** A Home Assistant blueprint that switches up to three loads (water heater, EV charger relay, pool pump, heat pump…) on and off so that they follow your **solar surplus** — in priority order, with hysteresis, anti-cycling and a fail-safe.
 
-[![Live demo](https://img.shields.io/badge/live-demo-00e5ff)](https://khrom06.github.io/SF-Flux/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkhrom06%2FSF-Flux%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsf_flux%2Fsolar_surplus_router.yaml)
 
 <p align="center"><img src="assets/blueprint.png" alt="The SF Flux blueprint in the Home Assistant automation editor" width="520"></p>
 
 <p align="center"><img src="assets/flux.gif" alt="One invented sunny day: three loads start in priority order as the solar surplus grows, a cloud makes the lowest priority ones stop, and they start again when the sun returns" width="720"></p>
-<p align="center"><sub>Animated simulation of the blueprint's documented rules on invented numbers (not a real house). <a href="https://khrom06.github.io/SF-Flux/">Play it in your browser</a>.</sub></p>
+<p align="center"><sub>Animated simulation of the blueprint's documented rules on invented numbers (not a real house).</sub></p>
 
 Part of the SF family with [SF Cards](https://github.com/khrom06/SF-Cards), [SF Heartbeat](https://github.com/khrom06/SF-Heartbeat), [SF Trace](https://github.com/khrom06/SF-Trace), [SF Horizon](https://github.com/khrom06/SF-Horizon) and [SF Controls](https://github.com/khrom06/SF-Controls).
 
@@ -39,7 +38,7 @@ SF Flux is a **blueprint**, not a dashboard card: it is not in the Marketplace /
 
    [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkhrom06%2FSF-Flux%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fsf_flux%2Fsolar_surplus_router.yaml)
 
-2. **Settings → Automations & Scenes → Create automation → *SF Flux: solar surplus router***. The load groups and the advanced groups are collapsed: click a group to open it and fill it.
+2. **Settings → Automations & Scenes → Create automation → *SF Flux: solar surplus router***. *Load 1* is open (it is the one setting you must fill); loads 2 and 3 and the two advanced groups are collapsed: click a group to open it.
 
 Good practice:
 
@@ -81,7 +80,7 @@ template:
              and has_value('sensor.house_consumption_power') }}
         state: >-
           {{ (states('sensor.solar_production_power') | float(0)
-              - states('sensor.house_consumption_power') | float(0)) | round(0) }}
+              - states('sensor.house_consumption_power') | float(0)) | round(0) | int }}
 ```
 
 Then choose `sensor.solar_surplus` in the blueprint and keep *"Positive = free power"*.
@@ -101,7 +100,7 @@ template:
              and has_value('sensor.grid_import_power') }}
         state: >-
           {{ (states('sensor.grid_export_power') | float(0)
-              - states('sensor.grid_import_power') | float(0)) | round(0) }}
+              - states('sensor.grid_import_power') | float(0)) | round(0) | int }}
 ```
 
 Why it is written this way:
@@ -117,7 +116,7 @@ Check the result in **Developer tools → States**: with the panels producing 30
 
 | Input | Default | Meaning |
 |---|---|---|
-| Load 1–3 + power (W) | – | Entities (`switch`, `input_boolean`, `light`, `fan`) and what each draws, in the three collapsed *Load* groups. 1 = first on, last off. |
+| Load 1–3 + power (W) | – | Entities (`switch`, `input_boolean`, `light`, `fan`) and what each draws, in the three *Load* groups (load 1 open, 2 and 3 collapsed). 1 = first on, last off. |
 | Start margin | 150 W | Start when surplus ≥ load power + margin |
 | Stop when importing more than | 200 W | Stop the lowest-priority running load |
 | Confirmation delay | 90 s | A decision must still hold after this delay (*Timing and anti-cycling*) |

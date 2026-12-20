@@ -40,7 +40,7 @@ blueprint:
       icon: mdi:numeric-1-circle
       description: >-
         The load that gets the sun first. Pick the entity that switches it and say how much power it draws. Leave the entity empty to not use this slot.
-      collapsed: true
+      collapsed: false
       input:
         load1:
           name: Load 1 entity
