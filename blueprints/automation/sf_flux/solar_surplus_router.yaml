@@ -35,54 +35,75 @@ blueprint:
               value: export_positive
             - label: "Positive = importing from the grid, negative = exporting"
               value: grid_positive
-    load1:
-      name: Load 1 (highest priority, started first, stopped last)
-      default: ""
-      selector:
-        entity:
-          domain: [switch, input_boolean, light, fan]
-    load1_power:
-      name: Load 1 power (W)
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 20000
-          step: 10
-          unit_of_measurement: W
-          mode: box
-    load2:
-      name: Load 2
-      default: ""
-      selector:
-        entity:
-          domain: [switch, input_boolean, light, fan]
-    load2_power:
-      name: Load 2 power (W)
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 20000
-          step: 10
-          unit_of_measurement: W
-          mode: box
-    load3:
-      name: Load 3 (lowest priority, stopped first)
-      default: ""
-      selector:
-        entity:
-          domain: [switch, input_boolean, light, fan]
-    load3_power:
-      name: Load 3 power (W)
-      default: 0
-      selector:
-        number:
-          min: 0
-          max: 20000
-          step: 10
-          unit_of_measurement: W
-          mode: box
+    load_1:
+      name: "Load 1 (highest priority, started first, stopped last)"
+      icon: mdi:numeric-1-circle
+      description: >-
+        The load that gets the sun first. Pick the entity that switches it and say how much power it draws. Leave the entity empty to not use this slot.
+      collapsed: false
+      input:
+        load1:
+          name: Load 1 entity
+          default: ""
+          selector:
+            entity:
+              domain: [switch, input_boolean, light, fan]
+        load1_power:
+          name: Load 1 power (W)
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 20000
+              step: 10
+              unit_of_measurement: W
+              mode: box
+    load_2:
+      name: "Load 2"
+      icon: mdi:numeric-2-circle
+      description: >-
+        Starts only after the higher-priority load (strict priority) and when there is still enough surplus. Leave the entity empty to not use it.
+      collapsed: true
+      input:
+        load2:
+          name: Load 2 entity
+          default: ""
+          selector:
+            entity:
+              domain: [switch, input_boolean, light, fan]
+        load2_power:
+          name: Load 2 power (W)
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 20000
+              step: 10
+              unit_of_measurement: W
+              mode: box
+    load_3:
+      name: "Load 3 (lowest priority, stopped first)"
+      icon: mdi:numeric-3-circle
+      description: >-
+        The first one to stop when the house starts importing. Leave the entity empty to not use it.
+      collapsed: true
+      input:
+        load3:
+          name: Load 3 entity
+          default: ""
+          selector:
+            entity:
+              domain: [switch, input_boolean, light, fan]
+        load3_power:
+          name: Load 3 power (W)
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 20000
+              step: 10
+              unit_of_measurement: W
+              mode: box
     start_margin:
       name: Start margin (W)
       description: A load starts when the surplus is at least its power plus this margin.
@@ -105,75 +126,89 @@ blueprint:
           step: 10
           unit_of_measurement: W
           mode: box
-    confirm_seconds:
-      name: Confirmation delay (s)
-      description: A decision must still hold after this delay before it is applied. Ignores clouds and appliance spikes.
-      default: 90
-      selector:
-        number:
-          min: 5
-          max: 900
-          unit_of_measurement: s
-          mode: box
-    settle_seconds:
-      name: Settle delay after an action (s)
-      description: Wait after each switch so the surplus reading can catch up before the next decision.
-      default: 60
-      selector:
-        number:
-          min: 5
-          max: 900
-          unit_of_measurement: s
-          mode: box
-    min_on_minutes:
-      name: Minimum on time (min)
-      default: 10
-      selector:
-        number:
-          min: 0
-          max: 240
-          unit_of_measurement: min
-          mode: box
-    min_off_minutes:
-      name: Minimum off time (min)
-      default: 5
-      selector:
-        number:
-          min: 0
-          max: 240
-          unit_of_measurement: min
-          mode: box
-    max_age_minutes:
-      name: Sensor considered dead after (min without a report)
-      default: 10
-      selector:
-        number:
-          min: 1
-          max: 120
-          unit_of_measurement: min
-          mode: box
-    fail_safe_off:
-      name: Switch the loads off when the sensor is dead
-      default: true
-      selector:
-        boolean: {}
-    kill_switch:
-      name: Optional kill switch (input_boolean or switch)
-      description: When set and OFF, the blueprint does nothing at all.
-      default: ""
-      selector:
-        entity:
-          domain: [input_boolean, switch]
-    active_from:
-      name: Active from
-      default: "00:00:00"
-      selector:
-        time: {}
-    active_until:
-      name: Active until
-      default: "23:59:59"
-      selector:
-        time: {}
+    timing:
+      name: "Timing and anti-cycling"
+      icon: mdi:timer-outline
+      description: >-
+        How long a decision must hold, how long to wait after a switch, and the minimum on / off time of each load. The defaults suit most homes.
+      collapsed: true
+      input:
+        confirm_seconds:
+          name: Confirmation delay (s)
+          description: A decision must still hold after this delay before it is applied. Ignores clouds and appliance spikes.
+          default: 90
+          selector:
+            number:
+              min: 5
+              max: 900
+              unit_of_measurement: s
+              mode: box
+        settle_seconds:
+          name: Settle delay after an action (s)
+          description: Wait after each switch so the surplus reading can catch up before the next decision.
+          default: 60
+          selector:
+            number:
+              min: 5
+              max: 900
+              unit_of_measurement: s
+              mode: box
+        min_on_minutes:
+          name: Minimum on time (min)
+          default: 10
+          selector:
+            number:
+              min: 0
+              max: 240
+              unit_of_measurement: min
+              mode: box
+        min_off_minutes:
+          name: Minimum off time (min)
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 240
+              unit_of_measurement: min
+              mode: box
+    safety:
+      name: "Safety and schedule"
+      icon: mdi:shield-check-outline
+      description: >-
+        What to do when the surplus sensor stops reporting, an optional kill switch, and an optional daily time window.
+      collapsed: true
+      input:
+        max_age_minutes:
+          name: Sensor considered dead after (min without a report)
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 120
+              unit_of_measurement: min
+              mode: box
+        fail_safe_off:
+          name: Switch the loads off when the sensor is dead
+          default: true
+          selector:
+            boolean: {}
+        kill_switch:
+          name: Optional kill switch (input_boolean or switch)
+          description: When set and OFF, the blueprint does nothing at all.
+          default: ""
+          selector:
+            entity:
+              domain: [input_boolean, switch]
+        active_from:
+          name: Active from
+          default: "00:00:00"
+          selector:
+            time: {}
+        active_until:
+          name: Active until
+          default: "23:59:59"
+          selector:
+            time: {}
 
 mode: queued
 max: 2
