@@ -3,4 +3,5 @@
 # need a Home Assistant: see the README.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-python3 test/check_blueprints.py
+python3 test/check_blueprints.py || exit 1
+python3 test/check_readme_template.py
