@@ -58,10 +58,12 @@ def load(entity, power, on=False, age=60, usable=True):
     return {"entity": entity, "power": power, "on": on, "usable": usable, "age": age}
 
 
-def decide(sur, loads, fresh=True, enabled=True, in_window=True, fail_safe=True, stop=200, margin=150, min_on=10, min_off=5):
+def decide(sur, loads, fresh=True, enabled=True, in_window=True, fail_safe=True, stop=200, margin=150, min_on=10, min_off=5, dead=None, battery_ok=True, stop_at_end=False, since_end=0):
     facts = ("{% set sur = " + json.dumps(sur) + " %}{% set fresh = " + json.dumps(fresh) + " %}{% set loads = " + json.dumps(loads) + " %}"
              "{% set enabled = " + json.dumps(enabled) + " %}{% set in_window = " + json.dumps(in_window) + " %}{% set fail_safe = " + json.dumps(fail_safe) + " %}"
              "{% set stop_import = " + str(stop) + " %}{% set start_margin = " + str(margin) + " %}{% set min_on = " + str(min_on) + " %}{% set min_off = " + str(min_off) + " %}")
+    dead = (not fresh) if dead is None else dead
+    facts += "".join("{% set " + k + " = " + json.dumps(v) + " %}" for k, v in (("dead", dead), ("battery_ok", battery_ok), ("stop_at_end", stop_at_end), ("since_end", since_end)))
     return render(facts + part_b).strip()
 
 
@@ -99,13 +101,19 @@ expect("dead sensor never starts a load", decide(9000, [A], fresh=False), "none"
 expect("no loads configured -> nothing", decide(9000, []), "none")
 expect("kill switch also disables the fail-safe", decide(0, [on(A)], fresh=False, enabled=False), "none")
 
+expect("silent sensor, not dead yet -> nothing", decide(0, [on(A)], fresh=False, dead=False), "none")
+expect("home battery too low -> no start", decide(9000, [A], battery_ok=False), "none")
+expect("home battery too low never stops a load", decide(100, [on(A)], battery_ok=False), "none")
+expect("window ended, option on -> stop a load that was running", decide(0, [on(A, age=60)], in_window=False, stop_at_end=True, since_end=5), "off:switch.a")
+expect("window ended, option on -> a load switched on since then is left alone", decide(0, [on(A, age=3)], in_window=False, stop_at_end=True, since_end=5), "none")
+
 # ---- part A against the real instance ----
 states = {s["entity_id"]: s for s in json.loads(req("/api/states"))}
 sensor = next(i for i, s in states.items() if i.startswith("sensor.") and s["attributes"].get("device_class") == "power" and s["state"] not in ("unavailable", "unknown"))
 switch = next(i for i, s in states.items() if i.startswith("switch.") and s["state"] in ("on", "off"))
 base = ("{% set surplus_sensor = '" + sensor + "' %}{% set invert = false %}{% set max_age = 100000 %}{% set load1 = '" + switch + "' %}{% set load1_power = 500 %}{% set load2 = '' %}{% set load2_power = 0 %}"
-        "{% set load3 = 'switch.sf_flux_does_not_exist' %}{% set load3_power = 100 %}{% set kill_switch = '' %}{% set t_from = '00:00:00' %}{% set t_to = '23:59:59' %}")
-real = float(states[sensor]["state"])
+        "{% set load3 = 'switch.sf_flux_does_not_exist' %}{% set load3_power = 100 %}{% set kill_switch = '' %}{% set battery_sensor = '' %}{% set battery_min = 80 %}{% set t_from = '00:00:00' %}{% set t_to = '23:59:59' %}")
+real = float(states[sensor]["state"]) * {"kW": 1000, "MW": 1000000}.get(states[sensor]["attributes"].get("unit_of_measurement"), 1)
 expect("A: sensor value read", float(render(base + part_a + "{{ sur }}")), real)
 expect("A: sign inverted for grid-positive meters", float(render(base.replace("invert = false", "invert = true") + part_a + "{{ sur }}")), -real)
 expect("A: fresh when it reported recently", render(base + part_a + "{{ fresh }}"), "True")
@@ -122,7 +130,7 @@ expect("A: window crossing midnight (22:00-06:00) agrees with the clock", window
 expect("A: daytime window (08:00-18:00) agrees with the clock", window("08:00:00", "18:00:00"), str("08:00:00" <= tnow <= "18:00:00"))
 expect("A: window that excludes now by construction -> closed", render(future + "{% set t_from = (now() + timedelta(hours=1)).strftime('%H:%M:%S') %}{% set t_to = (now() - timedelta(hours=1)).strftime('%H:%M:%S') %}" + part_a + "{{ in_window }}"), "False")
 expect("A: missing sensor -> not fresh, no crash", render(base.replace(sensor, "sensor.sf_flux_missing") + part_a + "{{ fresh }}"), "False")
-knobs = "{% set fail_safe = true %}{% set stop_import = 200 %}{% set start_margin = 150 %}{% set min_on = 10 %}{% set min_off = 5 %}"
+knobs = "{% set stop_at_end = false %}{% set fail_safe = true %}{% set stop_import = 200 %}{% set start_margin = 150 %}{% set min_on = 10 %}{% set min_off = 5 %}"
 full = render(base + knobs + part_a + part_b).strip()
 check_full = full in ("none",) or full.startswith(("on:", "off:"))
 expect("whole decision template renders to a valid verdict on real entities", check_full, True)
