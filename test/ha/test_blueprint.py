@@ -198,3 +198,18 @@ async def test_window_end_stops_a_load_whose_plug_reconnects_at_that_moment(ha, 
     ha.states.async_set("input_boolean.a", "on")
     await run(ha, freezer, 10, 4000)
     assert not on(ha)
+
+
+async def test_a_load_switched_off_by_hand_during_the_fail_safe_does_not_save_the_others(ha, freezer):
+    await flux(ha, load2="input_boolean.b", load2_power=300, max_age_minutes=5)
+    await run(ha, freezer, 25, 2000)
+    assert on(ha) and on(ha, "b")
+    for i in range(12):
+        ha.states.async_set(SUN, "unknown" if i % 2 else "unavailable")
+        await run(ha, freezer, 0.5)
+        if i == 10:
+            await ha.services.async_call("input_boolean", "turn_off", {"entity_id": "input_boolean.b"}, blocking=True)
+    for i in range(20):
+        ha.states.async_set(SUN, "unknown" if i % 2 else "unavailable")
+        await run(ha, freezer, 1)
+    assert not on(ha)
