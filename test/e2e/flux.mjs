@@ -9,7 +9,7 @@ const reset = async () => { await setBool(KILL, true); await setBool(ALIVE, true
 await login();
 await createAutomation("e2e_flux", "E2E Flux", "sf_flux/solar_surplus_router.yaml", {
   surplus_sensor: surplus, surplus_mode: "export_positive", load1: A, load1_power: 1000, load2: B, load2_power: 2000, load3: "", load3_power: 0,
-  start_margin: 100, stop_import: 200, confirm_seconds: 5, settle_seconds: 3, min_on_minutes: 0, min_off_minutes: 0, max_age_minutes: 10, fail_safe_off: true, kill_switch: KILL,
+  start_margin: 100, stop_import: 200, confirm_seconds: 5, settle_seconds: 3, min_on_minutes: 0, min_off_minutes: 0, max_age_minutes: 2, fail_safe_off: true, kill_switch: KILL,
   active_from: "00:00:00", active_until: "23:59:59" });
 await reset();
 
@@ -45,9 +45,10 @@ check("kill switch off: huge surplus starts nothing", await holds(is(A, "off"), 
 await setBool(KILL, true);
 check("kill switch back on: load A starts", await until(is(A, "on"), 30000));
 
-// 6. Dead sensor -> fail-safe switches the running load off
+// 6. Dead sensor -> once "considered dead after" (2 min here) has passed, the fail-safe switches the running load off
 await setBool(ALIVE, false);
-check("sensor unavailable: the fail-safe turns the running load off", await until(is(A, "off"), 120000, 1000));
+check("a sensor unavailable for a short time changes nothing", await holds(is(A, "on"), 30000));
+check("sensor unavailable: the fail-safe turns the running load off", await until(is(A, "off"), 240000, 1000));
 await setBool(ALIVE, true); await setNumber("input_number.e2e_surplus", 0);
 
 // 7. Nothing is left in a bad state
