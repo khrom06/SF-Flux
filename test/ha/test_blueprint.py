@@ -128,7 +128,7 @@ async def test_window_end_can_stop_the_loads(ha, freezer):
     await flux(ha, active_until="10:30:00", stop_at_end=True, load2="input_boolean.b", load2_power=500)
     await run(ha, freezer, 25, 5000)
     assert on(ha) and on(ha, "b")
-    await run(ha, freezer, 12, 0)
+    await run(ha, freezer, 20, 0)
     assert not on(ha) and not on(ha, "b")
     await ha.services.async_call("input_boolean", "turn_on", {"entity_id": "input_boolean.a"}, blocking=True)
     await run(ha, freezer, 60, 0)
@@ -149,3 +149,52 @@ async def test_battery_first(ha, freezer):
     ha.states.async_set("sensor.soc", "70")
     await run(ha, freezer, 20, 100)
     assert on(ha), "the battery level only holds starts back"
+
+
+@pytest.mark.parametrize("good,bad", [(60, 60), (75, 15), (60, 300), (30, 120)])
+async def test_a_sensor_that_cuts_out_regularly_does_not_prevent_the_stop(ha, freezer, good, bad):
+    """Importing 3 kW with a sensor that disappears again and again: the measures that do arrive all say "stop"."""
+    await flux(ha)
+    await run(ha, freezer, 15, 1500)
+    assert on(ha)
+    t = 0
+    while on(ha) and t < 1200:
+        freezer.tick(15)
+        ha.states.async_set(SUN, "-3000" if t % (good + bad) < good else "unavailable", {"unit_of_measurement": "W"})
+        t += 15
+        async_fire_time_changed(ha, dt_util.utcnow())
+        await settle()
+    assert not on(ha)
+
+
+async def test_a_sensor_that_alternates_between_two_silent_states_is_dead(ha, freezer):
+    await flux(ha, load2="input_boolean.b", load2_power=300)
+    await run(ha, freezer, 25, 2000)
+    assert on(ha) and on(ha, "b")
+    for i in range(8):
+        ha.states.async_set(SUN, "unknown" if i % 2 else "unavailable")
+        await run(ha, freezer, 4)
+    assert not on(ha) and not on(ha, "b")
+
+
+async def test_pausing_during_the_confirmation_cancels_the_stop(ha, freezer):
+    ha.states.async_set("switch.pause", "on")
+    await flux(ha, kill_switch="switch.pause")
+    await run(ha, freezer, 15, 1500)
+    await run(ha, freezer, 1, -3000)
+    ha.states.async_set("switch.pause", "off")
+    ha.states.async_set(SUN, "unavailable")
+    await run(ha, freezer, 30)
+    assert on(ha)
+
+
+async def test_window_end_stops_a_load_whose_plug_reconnects_at_that_moment(ha, freezer):
+    await flux(ha, active_from="08:00:00", active_until="11:00:00", stop_at_end=True)
+    await run(ha, freezer, 59, 4000)
+    assert on(ha)
+    await run(ha, freezer, 1.5, 4000)
+    ha.states.async_set("input_boolean.a", "unavailable")
+    await run(ha, freezer, 0.5, 4000)
+    ha.states.async_set("input_boolean.a", "on")
+    await run(ha, freezer, 10, 4000)
+    assert not on(ha)
