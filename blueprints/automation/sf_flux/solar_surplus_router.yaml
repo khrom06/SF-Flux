@@ -5,11 +5,11 @@ blueprint:
     Loads are started in priority order (1 first) when the surplus covers the load's power plus a margin, and stopped in reverse order
     (3 first) when the house starts importing from the grid.
 
-    Safety by design: one action at a time (runs are queued, at most one waiting, and each decision is recomputed from the live states when its turn comes), every decision is confirmed twice over a confirmation delay, each load has a minimum
-    on time and a minimum off time, a settle delay follows every action, and if the surplus sensor stops reporting the managed loads are switched
-    off (can be disabled). An optional kill switch pauses the whole thing. The blueprint only ever calls turn_on / turn_off on the entities you choose.
+    Safety: one switch at a time. A decision must stay true for 90 seconds before it is applied. Each load stays on, or off, for a minimum time. If the
+    surplus sensor stops reporting, the loads are switched off (you can disable this). An optional pause switch stops the automation. The blueprint only
+    ever calls turn_on / turn_off on the entities you choose.
 
-    The surplus sensor must report **watts of power that is currently produced and not consumed** (positive = free power). If your sensor is
+    The surplus sensor must report the **power that is currently produced and not consumed**, in W or kW, positive = free power. If your sensor is
     the grid power meter instead (positive = importing, negative = exporting), set the sign option accordingly.
     Part of SF Flux, https://github.com/khrom06/SF-Flux
   domain: automation
@@ -19,8 +19,8 @@ blueprint:
     min_version: 2024.10.0
   input:
     surplus_sensor:
-      name: Surplus power sensor (W)
-      description: Power sensor in watts. Positive = free solar power (or see the sign option).
+      name: Surplus power sensor
+      description: Power sensor, in W or kW (converted). Positive = free solar power (or see the sign option).
       selector:
         entity:
           domain: sensor
@@ -175,11 +175,12 @@ blueprint:
       name: "Safety and schedule"
       icon: mdi:shield-check-outline
       description: >-
-        What to do when the surplus sensor stops reporting, an optional kill switch, and an optional daily time window.
+        What to do when the surplus sensor stops reporting, an optional pause switch, an optional daily time window, and the home battery.
       collapsed: true
       input:
         max_age_minutes:
           name: Sensor considered dead after (min without a report)
+          description: Shorter interruptions change nothing. A dead sensor stops the loads even before their minimum on time.
           default: 10
           selector:
             number:
@@ -193,8 +194,10 @@ blueprint:
           selector:
             boolean: {}
         kill_switch:
-          name: Optional kill switch (input_boolean or switch)
-          description: When set and OFF, the blueprint does nothing at all.
+          name: Pause switch (optional)
+          description: >-
+            On = SF Flux works. Off = SF Flux is paused. Pausing does NOT switch your appliances off: one that is running keeps running, and nothing watches
+            it any more. Switch it off yourself.
           default: ""
           selector:
             entity:
@@ -209,6 +212,31 @@ blueprint:
           default: "23:59:59"
           selector:
             time: {}
+        stop_at_end:
+          name: Switch the loads off when the time window ends
+          description: >-
+            Recommended if you set a time window. When this is off, a load that is still running at the end keeps running, even on paid electricity, until
+            you stop it. A load switched on by hand more than 10 minutes after the end is left alone.
+          default: false
+          selector:
+            boolean: {}
+        battery_sensor:
+          name: Home battery level sensor (optional)
+          description: When set, no load starts while the home battery is below the level given next. It never stops a running load.
+          default: ""
+          selector:
+            entity:
+              domain: sensor
+              device_class: battery
+        battery_min:
+          name: Home battery level needed to start a load
+          default: 80
+          selector:
+            number:
+              min: 0
+              max: 100
+              unit_of_measurement: "%"
+              mode: slider
 
 mode: queued
 max: 2
@@ -233,8 +261,13 @@ variables:
   kill_switch: !input kill_switch
   t_from: !input active_from
   t_to: !input active_until
+  stop_at_end: !input stop_at_end
+  battery_sensor: !input battery_sensor
+  battery_min: !input battery_min
+  cut: "{{ trigger is defined and trigger.id is defined and trigger.id == 'cut' and not is_number(states(surplus_sensor)) }}"      # no number at all for `max_age` minutes, whatever the words in between
 
 trigger_variables:
+  surplus_entity: !input surplus_sensor
   kill_switch_entity: !input kill_switch
 
 triggers:
@@ -247,21 +280,29 @@ triggers:
   - alias: Every minute (also catches a dead sensor and elapsed minimum times)
     trigger: time_pattern
     minutes: "/1"
+  - alias: No number for too long, even if the sensor alternates between unknown and unavailable
+    trigger: template
+    id: cut
+    value_template: "{{ not is_number(states(surplus_entity)) }}"
+    for:
+      minutes: !input max_age_minutes
 
 conditions:
   - alias: Only when there is something to do (keeps the logbook and traces quiet)
     condition: template
     value_template: >-
-      {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim != 'none' }}
+      {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set k = {'kW': 1000, 'MW': 1000000}.get(state_attr(surplus_sensor, 'unit_of_measurement') if surplus_sensor else none, 1) %} {% set sur = (raw | float * k) if is_number(raw) else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set dead = st is none or (not fresh and (sur is not none or cut or (now() - st.last_changed).total_seconds() >= max_age * 60)) %} {% set battery_ok = not battery_sensor or (is_number(states(battery_sensor)) and states(battery_sensor) | float >= battery_min) %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set since_end = ((now() - today_at(t_to)).total_seconds() / 60) % 1440 %} {% set d = namespace(act='none', done=false) %} {% if enabled and not in_window and stop_at_end %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on and (l.age > since_end or since_end < 10) %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% elif enabled and in_window %} {% if not fresh %} {% if dead and fail_safe %} {% for l in loads | reverse %} {% if l.on and (d.act == 'none' or cut) %}{% set d.act = (d.act ~ ',' if d.act != 'none' else 'off:') ~ l.entity %}{% endif %} {% endfor %} {% elif sur is none and (first | default('')).startswith('off:') %} {% set d.act = first %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if battery_ok and l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim != 'none' }}
 
 actions:
   - alias: Decision now
     variables:
       first: >-
-        {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim }}
+        {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set k = {'kW': 1000, 'MW': 1000000}.get(state_attr(surplus_sensor, 'unit_of_measurement') if surplus_sensor else none, 1) %} {% set sur = (raw | float * k) if is_number(raw) else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set dead = st is none or (not fresh and (sur is not none or cut or (now() - st.last_changed).total_seconds() >= max_age * 60)) %} {% set battery_ok = not battery_sensor or (is_number(states(battery_sensor)) and states(battery_sensor) | float >= battery_min) %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set since_end = ((now() - today_at(t_to)).total_seconds() / 60) % 1440 %} {% set d = namespace(act='none', done=false) %} {% if enabled and not in_window and stop_at_end %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on and (l.age > since_end or since_end < 10) %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% elif enabled and in_window %} {% if not fresh %} {% if dead and fail_safe %} {% for l in loads | reverse %} {% if l.on and (d.act == 'none' or cut) %}{% set d.act = (d.act ~ ',' if d.act != 'none' else 'off:') ~ l.entity %}{% endif %} {% endfor %} {% elif sur is none and (first | default('')).startswith('off:') %} {% set d.act = first %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if battery_ok and l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim }}
+  # After `max_age` minutes without a number (`cut`) nothing is left to confirm. While the sensor gives no number, a stop that was decided on its last number stays decided (a sensor that cuts out every minute would otherwise
+  # cancel every stop); pausing or the end of the window still cancels it.
   - alias: Confirm — abort as soon as the decision changes, otherwise apply it after the delay
     wait_template: >-
-      {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim != first }}
+      {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set k = {'kW': 1000, 'MW': 1000000}.get(state_attr(surplus_sensor, 'unit_of_measurement') if surplus_sensor else none, 1) %} {% set sur = (raw | float * k) if is_number(raw) else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set dead = st is none or (not fresh and (sur is not none or cut or (now() - st.last_changed).total_seconds() >= max_age * 60)) %} {% set battery_ok = not battery_sensor or (is_number(states(battery_sensor)) and states(battery_sensor) | float >= battery_min) %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set since_end = ((now() - today_at(t_to)).total_seconds() / 60) % 1440 %} {% set d = namespace(act='none', done=false) %} {% if enabled and not in_window and stop_at_end %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on and (l.age > since_end or since_end < 10) %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% elif enabled and in_window %} {% if not fresh %} {% if dead and fail_safe %} {% for l in loads | reverse %} {% if l.on and (d.act == 'none' or cut) %}{% set d.act = (d.act ~ ',' if d.act != 'none' else 'off:') ~ l.entity %}{% endif %} {% endfor %} {% elif sur is none and (first | default('')).startswith('off:') %} {% set d.act = first %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if battery_ok and l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ cut or decision | trim != first }}
     timeout:
       seconds: !input confirm_seconds
     continue_on_timeout: true
@@ -269,10 +310,10 @@ actions:
     if:
       - condition: template
         value_template: >-
-          {{ not wait.completed }}
+          {{ cut or not wait.completed }}
       - condition: template
         value_template: >-
-          {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set sur = (raw | float(none)) if raw not in ['unavailable', 'unknown', 'none', ''] else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set d = namespace(act='none', done=false) %} {% if enabled and in_window %} {% if not fresh %} {% if fail_safe %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim == first and first != 'none' }}
+          {% set decision %}{% set raw = states(surplus_sensor) %} {% set st = states[surplus_sensor] if surplus_sensor else none %} {% set k = {'kW': 1000, 'MW': 1000000}.get(state_attr(surplus_sensor, 'unit_of_measurement') if surplus_sensor else none, 1) %} {% set sur = (raw | float * k) if is_number(raw) else none %} {% set sur = (-sur if invert else sur) if sur is not none else none %} {% set fresh = st is not none and sur is not none and (now() - st.last_reported).total_seconds() < max_age * 60 %} {% set dead = st is none or (not fresh and (sur is not none or cut or (now() - st.last_changed).total_seconds() >= max_age * 60)) %} {% set battery_ok = not battery_sensor or (is_number(states(battery_sensor)) and states(battery_sensor) | float >= battery_min) %} {% set pairs = [[load1, load1_power], [load2, load2_power], [load3, load3_power]] %} {% set ns = namespace(loads=[]) %} {% for p in pairs %} {% set e = p[0] %} {% if e %} {% set s = states[e] %} {% set ns.loads = ns.loads + [{'entity': e, 'power': p[1] | float(0), 'on': s is not none and s.state == 'on', 'usable': s is not none and s.state in ['on', 'off'], 'age': ((now() - s.last_changed).total_seconds() / 60) if s is not none else 0}] %} {% endif %} {% endfor %} {% set loads = ns.loads %} {% set enabled = (not kill_switch) or is_state(kill_switch, 'on') %} {% set t_now = now().strftime('%H:%M:%S') %} {% set in_window = (t_from <= t_to and t_from <= t_now <= t_to) or (t_from > t_to and (t_now >= t_from or t_now <= t_to)) %} {% set since_end = ((now() - today_at(t_to)).total_seconds() / 60) % 1440 %} {% set d = namespace(act='none', done=false) %} {% if enabled and not in_window and stop_at_end %} {% for l in loads | reverse %} {% if d.act == 'none' and l.on and (l.age > since_end or since_end < 10) %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endfor %} {% elif enabled and in_window %} {% if not fresh %} {% if dead and fail_safe %} {% for l in loads | reverse %} {% if l.on and (d.act == 'none' or cut) %}{% set d.act = (d.act ~ ',' if d.act != 'none' else 'off:') ~ l.entity %}{% endif %} {% endfor %} {% elif sur is none and (first | default('')).startswith('off:') %} {% set d.act = first %} {% endif %} {% elif sur <= -stop_import %} {% for l in loads | reverse %} {% if not d.done and l.on %} {% set d.done = true %} {% if l.age >= min_on %}{% set d.act = 'off:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% else %} {% for l in loads %} {% if not d.done and (not l.on) and l.usable and l.power > 0 %} {% set d.done = true %} {% if battery_ok and l.age >= min_off and sur >= l.power + start_margin %}{% set d.act = 'on:' ~ l.entity %}{% endif %} {% endif %} {% endfor %} {% endif %} {% endif %} {{ d.act }}{% endset %}{{ decision | trim == first and first != 'none' }}
     then:
       - alias: Switch the load
         action: >-

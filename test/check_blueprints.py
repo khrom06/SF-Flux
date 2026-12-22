@@ -22,7 +22,8 @@ EXPECTED_DEFAULTS = {
     "solar_surplus_router.yaml": {
         "surplus_sensor": None, "surplus_mode": "export_positive", "load1": "", "load1_power": 0, "load2": "", "load2_power": 0, "load3": "", "load3_power": 0,
         "start_margin": 150, "stop_import": 200, "confirm_seconds": 90, "settle_seconds": 60, "min_on_minutes": 10, "min_off_minutes": 5,
-        "max_age_minutes": 10, "fail_safe_off": True, "kill_switch": "", "active_from": "00:00:00", "active_until": "23:59:59"},
+        "max_age_minutes": 10, "fail_safe_off": True, "kill_switch": "", "active_from": "00:00:00", "active_until": "23:59:59",
+        "stop_at_end": False, "battery_sensor": "", "battery_min": 80},
 }
 # Sections that must stay collapsed so the editor opens on the few essential inputs, and the ones that must stay OPEN: load 1 holds the only
 # mandatory setting (a collapsed load 1 would give an automation without any load, which never acts and raises no error).

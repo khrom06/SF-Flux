@@ -1,0 +1,6 @@
+# Keeps the pinned GitHub Actions up to date: one small pull request per update, tested by the CI.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
