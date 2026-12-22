@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" x="0" y="0" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="SF Flux logo"><defs><linearGradient id="gSFFlux" gradientUnits="userSpaceOnUse" x1="120" y1="110" x2="392" y2="402"><stop offset="0" stop-color="#ffe27a"/><stop offset="1" stop-color="#ffa400"/></linearGradient>
+<linearGradient id="bSFFlux" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14284d"/><stop offset=".55" stop-color="#091429"/><stop offset="1" stop-color="#050a16"/></linearGradient>
+<radialGradient id="hSFFlux" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffa400" stop-opacity=".34"/><stop offset="1" stop-color="#ffa400" stop-opacity="0"/></radialGradient></defs>
+<rect x="8" y="8" width="496" height="496" rx="124" fill="url(#bSFFlux)"/><circle cx="256" cy="256" r="236" fill="url(#hSFFlux)"/>
+<rect x="12" y="12" width="488" height="488" rx="120" fill="none" stroke="#ffe27a" stroke-opacity=".28" stroke-width="6"/>
+
+ <g fill="none" stroke="url(#gSFFlux)" stroke-width="26" stroke-linecap="round"><path d="M176 256 H352"/><path d="M196 256 C268 256 256 150 352 150"/><path d="M196 256 C268 256 256 362 352 362"/></g>
+ <circle cx="158" cy="256" r="82" fill="#071022"/><circle cx="158" cy="256" r="60" fill="url(#gSFFlux)"/>
+ <circle cx="372" cy="150" r="30" fill="url(#gSFFlux)"/><circle cx="372" cy="256" r="30" fill="url(#gSFFlux)"/><circle cx="372" cy="362" r="20" fill="#071022" stroke="url(#gSFFlux)" stroke-width="20"/></svg>

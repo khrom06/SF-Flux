@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="SF Flux logo" width="128"></p>
+
 # SF Flux
 
 **Run your big loads on your own sunshine.** A Home Assistant blueprint that switches up to three loads (water heater, EV charger relay, pool pump, heat pump…) on and off so that they follow your **solar surplus** — in the order you choose. It waits before each decision, so a passing cloud does not switch everything on and off, and it stops your appliances if the sensor dies.
